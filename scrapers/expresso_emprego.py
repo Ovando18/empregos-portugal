@@ -1,7 +1,19 @@
-"""Expresso Emprego (expressoemprego.pt) — ofertas qualificadas / quadros médios-superiores."""
+"""Expresso Emprego (expressoemprego.pt) — ofertas qualificadas / quadros médios-superiores.
+
+Pesquisa por URL amigável ``/emprego/pesquisa/<termo>`` (validado 12/2026).
+Cada resultado é um ``div.resultadosBox`` com ``h3 a`` (título), ``h4`` (empresa),
+data ``dd.mm.aaaa`` e localização.
+"""
 from __future__ import annotations
 
-from .base import BaseScraper, SearchQuery, extract_cards
+import re
+from urllib.parse import quote
+
+from bs4 import BeautifulSoup
+
+from .base import BaseScraper, JobPosting, SearchQuery, clean_text, parse_date
+
+_DATE = re.compile(r"\b(\d{2})\.(\d{2})\.(\d{4})\b")
 
 
 class ExpressoEmpregoScraper(BaseScraper):
@@ -9,15 +21,51 @@ class ExpressoEmpregoScraper(BaseScraper):
     name = "Expresso Emprego"
     homepage = "https://expressoemprego.pt/"
     color = "#C8102E"
-    SEARCH = "https://expressoemprego.pt/ofertas-emprego"
-    JOB_HREF = r"/(ofertas?-emprego|oferta|emprego)/[\w%-]+/?\d*|/ofertas?/\d+"
+
+    def _url(self, q: SearchQuery) -> str:
+        termo = " ".join(x for x in (q.keyword, q.location_hint) if x).strip()
+        if termo:
+            return f"https://expressoemprego.pt/emprego/pesquisa/{quote(termo)}"
+        return "https://expressoemprego.pt/ofertas-emprego?order=data"
 
     def search_url(self, q: SearchQuery) -> str:
-        return f"{self.SEARCH}?q={self.enc(q.keyword)}&local={self.enc(q.location_hint)}"
+        return self._url(q)
+
+    def parse(self, html: str) -> list[JobPosting]:
+        soup = BeautifulSoup(html, "lxml")
+        jobs = []
+        for box in soup.select("div.resultadosBox"):
+            a = box.select_one("h3 a[href]")
+            if not a:
+                continue
+            h4 = box.select_one("h4")
+            parts = [p for p in (clean_text(x) for x in box.get_text("|").split("|")) if p]
+            m = _DATE.search(" ".join(parts))
+            data = f"{m.group(3)}-{m.group(2)}-{m.group(1)}" if m else ""
+            local = ""
+            if m:  # localização = 1.º segmento após a data que não seja "Referência"
+                idx = next((i for i, p in enumerate(parts) if _DATE.search(p)), -1)
+                for p in parts[idx + 1: idx + 4]:
+                    if not p.lower().startswith("refer") and not p.isdigit():
+                        local = p
+                        break
+            desc = parts[-2] if len(parts) > 6 else ""
+            href = a["href"]
+            jobs.append(JobPosting(
+                titulo=a.get_text(" ") or a.get("title", ""),
+                url=href if href.startswith("http") else "https://expressoemprego.pt" + href,
+                portal=self.name, empresa=h4.get_text(" ") if h4 else "", localizacao=local,
+                data_publicacao=parse_date(data), descricao=desc,
+            ))
+        return jobs
 
     async def search(self, q: SearchQuery, session):
-        html = await self.fetch(session, self.SEARCH, {"q": q.keyword, "local": q.location_hint})
-        jobs = extract_cards(html, self.homepage, self.JOB_HREF, self.name,
-                             title_selector="h2, h3, [class*=title]")
-        # descarta links de categorias/listagens (sem dígitos nem slug longo)
-        return [j for j in jobs if any(ch.isdigit() for ch in j.url) or j.url.count("-") >= 3]
+        base = self._url(q)
+        jobs: list[JobPosting] = []
+        for page in (1, 2, 3):
+            params = {"page": page} if page > 1 else None
+            found = self.parse(await self.fetch(session, base, params))
+            jobs.extend(found)
+            if len(found) < 15 or len(jobs) >= q.max_por_portal:
+                break
+        return list({j.url: j for j in jobs}.values())

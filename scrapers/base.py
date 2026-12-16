@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import html
 import json
 import os
 import random
@@ -123,10 +124,15 @@ USER_AGENTS = [
     "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
 ]
 
+# Marcadores inequívocos de páginas de desafio (verificados em qualquer resposta)
+_STRONG_BLOCK_MARKERS = (
+    "cf-challenge", "challenge-platform", "just a moment...", "ddos-guard",
+    "request unsuccessful. incapsula", 'window["bobcmn"]', "/tspd/",  # F5 BIG-IP ASM
+)
+# Marcadores ambíguos (só em respostas pequenas, típicas de páginas de bloqueio)
 _BLOCK_MARKERS = (
-    "cf-challenge", "challenge-platform", "captcha", "are you a robot", "access denied",
-    "verify you are human", "attention required", "just a moment...", "ddos-guard",
-    "unusual traffic", "request unsuccessful. incapsula",
+    "captcha", "are you a robot", "access denied", "verify you are human",
+    "attention required", "unusual traffic",
 )
 
 
@@ -250,6 +256,8 @@ def clean_text(text: Any) -> str:
         text = str(text)
     if "<" in text and ">" in text:
         text = BeautifulSoup(text, "lxml").get_text(" ")
+    if "&" in text:
+        text = html.unescape(html.unescape(text))
     return _WS.sub(" ", text).strip()
 
 
@@ -583,24 +591,46 @@ class BaseScraper:
     def _looks_blocked(status: int, text: str) -> bool:
         if status in (401, 403, 429, 999):
             return True
-        if status == 503 or len(text) < 30000:
-            low = text[:6000].lower()
-            return any(m in low for m in _BLOCK_MARKERS)
+        head = text[:8000].lower()
+        if any(m in head for m in _STRONG_BLOCK_MARKERS):
+            return True
+        if status == 503 or len(text) < 15000:
+            return any(m in head for m in _BLOCK_MARKERS)
         return False
 
-    async def _aiohttp_get(self, session, url: str, params: dict | None, accept: str) -> tuple[int, str]:
+    extra_headers: dict = {}     # ex.: cookies exigidos pelo portal
+
+    def _req_headers(self, accept: str, headers: dict | None) -> dict:
+        h = self.headers(accept)
+        h.update(self.extra_headers)
+        h.update(headers or {})
+        return h
+
+    async def _aiohttp_req(self, session, method: str, url: str, params: dict | None, accept: str,
+                           data: dict | None, headers: dict | None) -> tuple[int, str]:
         import aiohttp
 
-        async with session.get(url, params=params, headers=self.headers(accept),
-                               timeout=aiohttp.ClientTimeout(total=self.timeout),
-                               allow_redirects=True) as resp:
-            return resp.status, await resp.text(errors="replace")
+        async with session.request(method, url, params=params, data=data,
+                                   headers=self._req_headers(accept, headers),
+                                   timeout=aiohttp.ClientTimeout(total=self.timeout),
+                                   allow_redirects=True) as resp:
+            raw = await resp.read()
+            charset = resp.charset
+            if not charset:
+                m = re.search(rb'charset=["\']?([\w-]+)', raw[:3000])
+                charset = m.group(1).decode() if m else "utf-8"
+            try:
+                return resp.status, raw.decode(charset, errors="replace")
+            except LookupError:
+                return resp.status, raw.decode("utf-8", errors="replace")
 
-    def _cloudscraper_get(self, url: str, params: dict | None, accept: str) -> tuple[int, str]:
+    def _cloudscraper_req(self, method: str, url: str, params: dict | None, accept: str,
+                          data: dict | None, headers: dict | None) -> tuple[int, str]:
         import cloudscraper
 
         scraper = cloudscraper.create_scraper(browser={"browser": "chrome", "platform": "windows", "desktop": True})
-        resp = scraper.get(url, params=params, headers=self.headers(accept), timeout=self.timeout)
+        resp = scraper.request(method, url, params=params, data=data,
+                               headers=self._req_headers(accept, headers), timeout=self.timeout)
         return resp.status_code, resp.text
 
     async def _playwright_get(self, url: str) -> tuple[int, str]:
@@ -618,26 +648,29 @@ class BaseScraper:
                 await browser.close()
 
     async def fetch(self, session, url: str, params: dict | None = None,
-                    accept: str = "text/html,application/xhtml+xml,*/*;q=0.8") -> str:
-        """GET resiliente: aiohttp → cloudscraper → Playwright (opcional)."""
+                    accept: str = "text/html,application/xhtml+xml,*/*;q=0.8",
+                    method: str = "GET", data: dict | None = None, headers: dict | None = None) -> str:
+        """Pedido resiliente: aiohttp → cloudscraper → Playwright (opcional, só GET)."""
         errors: list[str] = []
         if not self.use_cloudscraper:
             try:
-                status, text = await self._aiohttp_get(session, url, params, accept)
+                status, text = await self._aiohttp_req(session, method, url, params, accept, data, headers)
                 if not self._looks_blocked(status, text) and status < 400:
                     self._metodo = "aiohttp"
                     return text
-                errors.append(f"aiohttp HTTP {status}")
+                errors.append(f"aiohttp HTTP {status}" + (" anti-bot" if status < 400 else ""))
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"aiohttp {type(exc).__name__}")
         try:
-            status, text = await asyncio.to_thread(self._cloudscraper_get, url, params, accept)
+            status, text = await asyncio.to_thread(self._cloudscraper_req, method, url, params, accept, data, headers)
             if not self._looks_blocked(status, text) and status < 400:
                 self._metodo = "cloudscraper"
                 return text
-            errors.append(f"cloudscraper HTTP {status}")
+            errors.append(f"cloudscraper HTTP {status}" + (" anti-bot" if status < 400 else ""))
         except Exception as exc:  # noqa: BLE001
             errors.append(f"cloudscraper {type(exc).__name__}")
+        if method != "GET":
+            raise BlockedError("; ".join(errors))
         if os.getenv("ENABLE_PLAYWRIGHT", "0") == "1" and "json" not in accept:
             try:
                 full = url
@@ -722,7 +755,7 @@ def deduplicate(jobs: list[JobPosting]) -> list[dict[str, Any]]:
         row["portais"] = ", ".join(portais)
         row["n_portais"] = len(portais)
         row["outros_links"] = " | ".join(f"{j.portal}: {j.url}" for j in grp[1:])
-        row["duplicado"] = len(grp) > 1
+        row["duplicado"] = len(portais) > 1  # repetições no mesmo portal só são fundidas
         rows.append(row)
     return rows
 

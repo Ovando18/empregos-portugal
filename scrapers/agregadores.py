@@ -2,18 +2,18 @@
 
 * LinkedIn Jobs — endpoint público "guest" (sem login)
 * Landing.jobs — API pública JSON
-* Alerta Emprego — feed RSS (WordPress) + fallback HTML
-* Carga de Trabalhos — feed RSS (WordPress) + fallback HTML
+* Alerta Emprego — HTML da pesquisa (``li.job-listing``)
+* Carga de Trabalhos — feed XML do WP Job Manager (cargadetrabalhos.pt)
 * Links extra (Google Jobs, Glassdoor) usados apenas no Radar de Busca Direta
 """
 from __future__ import annotations
 
+import asyncio
 import re
 
 from bs4 import BeautifulSoup
 
-from .base import (BaseScraper, JobPosting, SearchQuery, clean_text, extract_cards,
-                   jobs_from_feed, parse_date)
+from .base import BaseScraper, BlockedError, JobPosting, SearchQuery, clean_text, parse_date
 
 
 # --------------------------------------------------------------------------- #
@@ -51,12 +51,18 @@ class LinkedInScraper(BaseScraper):
 
     async def search(self, q: SearchQuery, session):
         jobs: list[JobPosting] = []
-        for start in (0, 25):
-            html = await self.fetch(session, self.GUEST, self._params(q, start))
-            page = self.parse(html)
-            jobs.extend(page)
-            if len(page) < 20:
+        for start in range(0, 60, 10):  # o endpoint guest devolve 10 cartões por pedido
+            try:
+                page = self.parse(await self.fetch(session, self.GUEST, self._params(q, start)))
+            except BlockedError:
+                if jobs:  # 429 a meio da paginação: mantém o que já foi recolhido
+                    break
+                raise
+            new = [j for j in page if j.url not in {x.url for x in jobs}]
+            jobs.extend(new)
+            if not new or len(jobs) >= q.max_por_portal:
                 break
+            await asyncio.sleep(0.4)  # cortesia: reduz o risco de HTTP 429
         return jobs
 
     def parse(self, html: str) -> list[JobPosting]:
@@ -87,6 +93,10 @@ class LinkedInScraper(BaseScraper):
 # --------------------------------------------------------------------------- #
 # Landing.jobs (API pública)
 # --------------------------------------------------------------------------- #
+_LANDING_CITY = {"Lisbon": "Lisboa", "Oporto": "Porto", "Braga": "Braga", "Coimbra": "Coimbra",
+                 "Aveiro": "Aveiro", "Faro": "Faro", "Setubal": "Setúbal"}
+
+
 class LandingJobsScraper(BaseScraper):
     key = "landing_jobs"
     name = "Landing.jobs"
@@ -106,7 +116,8 @@ class LandingJobsScraper(BaseScraper):
             if not data:
                 break
             for r in data:
-                if (r.get("country_code") or "PT").upper() != "PT" and not r.get("remote"):
+                paises = {(l.get("country_code") or "").upper() for l in r.get("locations") or []}
+                if paises and "PT" not in paises and not r.get("remote"):
                     continue
                 jobs.append(self._from_api(r))
             if len(data) < 50:
@@ -126,7 +137,8 @@ class LandingJobsScraper(BaseScraper):
             url=url,
             portal=self.name,
             empresa=empresa,
-            localizacao=r.get("city") or r.get("country_name") or "",
+            localizacao=", ".join(_LANDING_CITY.get(l.get("city"), l.get("city") or "")
+                                  for l in r.get("locations") or [] if (l.get("country_code") or "PT") == "PT"),
             regime="Teletrabalho" if r.get("remote") else "Não indicado",
             salario_texto=sal,
             data_publicacao=parse_date(r.get("published_at") or r.get("created_at")),
@@ -136,42 +148,98 @@ class LandingJobsScraper(BaseScraper):
 
 
 # --------------------------------------------------------------------------- #
-# WordPress (RSS) — Alerta Emprego e Carga de Trabalhos
+# Alerta Emprego (HTML — validado 12/2026)
 # --------------------------------------------------------------------------- #
-class _WordPressScraper(BaseScraper):
-    SITE = ""
-    JOB_HREF = r"."
+class AlertaEmpregoScraper(BaseScraper):
+    """``/ver-ofertas-empregos?q=`` → ``li.job-listing`` com ``a.job-title``,
+    ``.job-company``, ``.job-region`` e ``.job-short``. Não mostra data de publicação."""
 
-    def search_url(self, q: SearchQuery) -> str:
-        return f"{self.SITE}?s={self.enc(q.keyword)}"
-
-    async def search(self, q: SearchQuery, session):
-        try:
-            text = await self.fetch(session, self.SITE, {"s": q.keyword, "feed": "rss2"},
-                                    accept="application/rss+xml,application/xml,text/xml,*/*")
-            jobs = jobs_from_feed(text, self.name)
-            if jobs:
-                return jobs
-        except Exception:  # noqa: BLE001 - tenta HTML
-            pass
-        html = await self.fetch(session, self.SITE, {"s": q.keyword})
-        return extract_cards(html, self.SITE, self.JOB_HREF, self.name, title_selector="h2, h3, .entry-title")
-
-
-class AlertaEmpregoScraper(_WordPressScraper):
     key = "alerta_emprego"
     name = "Alerta Emprego"
-    homepage = SITE = "https://www.alertaemprego.pt/"
+    homepage = "https://www.alertaemprego.pt/"
     color = "#E4572E"
-    JOB_HREF = r"alertaemprego\.pt/(?!category|tag|page|author|\?)[\w-]{12,}/?$"
+    SEARCH = "https://www.alertaemprego.pt/ver-ofertas-empregos"
+
+    def search_url(self, q: SearchQuery) -> str:
+        termo = " ".join(x for x in (q.keyword, q.location_hint) if x)
+        return f"{self.SEARCH}?q={self.enc(termo)}"
+
+    def parse(self, html: str) -> list[JobPosting]:
+        soup = BeautifulSoup(html, "lxml")
+        jobs = []
+        for li in soup.select("li.job-listing"):
+            a = li.select_one("a.job-title[href]")
+            if not a:
+                continue
+            meta = clean_text((li.select_one(".job-meta") or li).get_text(" "))
+            jobs.append(JobPosting(
+                titulo=a.get_text(" "),
+                url="https://www.alertaemprego.pt" + a["href"].split("?")[0] if a["href"].startswith("/") else a["href"],
+                portal=self.name,
+                empresa=clean_text((li.select_one(".job-company") or a).get_text(" ")) if li.select_one(".job-company") else "",
+                localizacao=clean_text(li.select_one(".job-region").get_text(" ")) if li.select_one(".job-region") else "",
+                descricao=f"{meta} · {clean_text((li.select_one('.job-short') or a).get_text(' '))}",
+            ))
+        return jobs
+
+    async def search(self, q: SearchQuery, session):
+        termo = " ".join(x for x in (q.keyword, q.location_hint) if x)
+        jobs: list[JobPosting] = []
+        for page in (1, 2, 3):
+            params = {"q": termo} | ({"page": page} if page > 1 else {})
+            found = self.parse(await self.fetch(session, self.SEARCH, params))
+            jobs.extend(found)
+            if len(found) < 10 or len(jobs) >= q.max_por_portal:
+                break
+        return list({j.url: j for j in jobs}.values())
 
 
-class CargaDeTrabalhosScraper(_WordPressScraper):
+# --------------------------------------------------------------------------- #
+# Carga de Trabalhos (WP Job Manager — feed próprio)
+# --------------------------------------------------------------------------- #
+_ITEM = re.compile(r"<job-list-item>(.*?)</job-list-item>", re.S)
+
+
+def _xml_field(block: str, tag: str) -> str:
+    """Lê <tag>…</tag> tolerando CDATA malformado (``]>`` em vez de ``]]>``)."""
+    m = re.search(rf"<{tag}>(.*?)</{tag}>", block, re.S)
+    if not m:
+        return ""
+    val = re.sub(r"^<!\[CDATA\[|\]\]?>$", "", m.group(1).strip())
+    return clean_text(val)
+
+
+class CargaDeTrabalhosScraper(BaseScraper):
+    """Portal de comunicação, design, marketing e audiovisual. Mudou para
+    ``cargadetrabalhos.pt``; o feed ``?feed=job_feed`` usa XML próprio."""
+
     key = "carga_trabalhos"
     name = "Carga de Trabalhos"
-    homepage = SITE = "https://www.cargadetrabalhos.net/"
+    homepage = "https://cargadetrabalhos.pt/"
     color = "#7A4EAB"
-    JOB_HREF = r"cargadetrabalhos\.net/\d{4}/\d{2}/\d{2}/[\w-]+|cargadetrabalhos\.net/(?!category|tag|page)[\w-]{15,}/?$"
+    FEED = "https://cargadetrabalhos.pt/"
+
+    def search_url(self, q: SearchQuery) -> str:
+        return (f"https://cargadetrabalhos.pt/ofertas/?search_keywords={self.enc(q.keyword)}"
+                f"&search_location={self.enc(q.location_hint)}")
+
+    def parse(self, xml: str) -> list[JobPosting]:
+        jobs = []
+        for block in _ITEM.findall(xml):
+            jobs.append(JobPosting(
+                titulo=_xml_field(block, "title"), url=_xml_field(block, "link"), portal=self.name,
+                empresa=_xml_field(block, "company"), localizacao=_xml_field(block, "job_address"),
+                data_publicacao=parse_date(_xml_field(block, "pubDate")),
+                descricao=f"{_xml_field(block, 'job_type')} · {_xml_field(block, 'job_category')} · "
+                          f"{_xml_field(block, 'description')}",
+            ))
+        return jobs
+
+    async def search(self, q: SearchQuery, session):
+        xml = await self.fetch(session, self.FEED, {"feed": "job_feed", "search_keywords": q.keyword,
+                                                    "search_location": q.location_hint},
+                               accept="application/rss+xml,application/xml,*/*")
+        return self.parse(xml)
 
 
 # --------------------------------------------------------------------------- #

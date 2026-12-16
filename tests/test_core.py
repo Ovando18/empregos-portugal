@@ -30,24 +30,112 @@ def test_salary_and_dates():
     assert parse_date("10-12-2026", now) == datetime(2026, 12, 10)
 
 
-NET_HTML = """<html><body><div class="job-item">
- <h2><a href="/12345678/engenheiro-civil-m-f/" class="oferta-link">Engenheiro Civil (M/F)</a></h2>
- <ul><li class="date">15-12-2026</li><li class="zona">Braga</li><li class="empresa">Construtora Exemplo</li></ul>
- <p>Contrato sem termo, 1.400€</p></div>
- <div class="job-item"><h2><a href="/87654321/professor-ingles/">Professor de Inglês</a></h2>
- <ul><li class="local">Lisboa</li></ul></div>
+# Fixtures sintéticas que reproduzem a estrutura REAL de cada portal (validada em 12/2026).
+NET_HTML = """<html><body><div class="job-item media"><div class="media-body">
+ <h2><a class="oferta-link" href="/12345678/engenheiro-civil-m-f/">Engenheiro Civil (M/F)</a></h2>
+ <div class="row"><img alt="Construtora Exemplo" src="x.jpg"/>
+ <div class="job-ad-item"><ul><li><i class="flaticon-calendar"></i> 15-12-2026</li>
+ <li><i class="flaticon-pin"></i> Braga</li><li><i class="fa fa-tags"></i> Engenharia ( Civil )</li></ul></div>
+ </div></div></div>
+ <div class="job-item media"><h2><a class="oferta-link" href="/87654321/professor-ingles/">Professor de Ingles</a></h2>
+ <div class="job-ad-item"><ul><li><i class="flaticon-pin"></i> Lisboa</li></ul></div></div>
  <a href="/sobre">Sobre</a></body></html>"""
 
 
-def test_heuristic_cards():
-    jobs = [j.finalize() for j in extract_cards(NET_HTML, "https://www.net-empregos.com/",
-                                                SCRAPERS["net_empregos"].JOB_HREF, "Net-Empregos")]
+def test_net_empregos_parser():
+    jobs = [j.finalize() for j in SCRAPERS["net_empregos"].parse(NET_HTML)]
     assert len(jobs) == 2
     j = jobs[0]
     assert j.url == "https://www.net-empregos.com/12345678/engenheiro-civil-m-f/"
     assert j.empresa == "Construtora Exemplo" and j.distrito == "Braga"
-    assert j.salario_min == 1400 and "Termo Incerto / Efetivo" in j.contratos
+    assert j.data_publicacao == datetime(2026, 12, 15)
     assert j.setor == "Engenharia & Construção"
+
+
+def test_heuristic_fallback():
+    html = '<div><div class="card"><a href="/oferta/99/x">Técnico de Obra</a><span class="company">ACME</span>' \
+           '<span class="location">Coimbra</span><p>Salário 1.400€, sem termo</p></div></div>'
+    j = extract_cards(html, "https://x.pt/", r"/oferta/\d+", "X")[0].finalize()
+    assert j.empresa == "ACME" and j.distrito == "Coimbra" and j.salario_min == 1400
+    assert "Termo Incerto / Efetivo" in j.contratos
+
+
+SAPO_HTML = """<search-results-component :offers='[{"id":"abc","publication_date":"2026-12-13",
+ "job_district":"Leiria","job_municipality":"","location":"Pombal","job_work_hours":"Full-Time",
+ "offer_name":"Engenheiro Civil","job_description":"Obra &amp; projeto","company_name":"Mendes &amp; Rodrigues Lda",
+ "anonymous":false,"remote_work":false,"canonical":"engenheiro-civil",
+ "link":"https:\\/\\/emprego.sapo.pt\\/offers\\/engenheiro-civil?id=abc"}]'
+ :total="1"></search-results-component>"""
+
+
+def test_sapo_parser():
+    j = SCRAPERS["sapo_emprego"].parse(SAPO_HTML)[0].finalize()
+    assert j.empresa == "Mendes & Rodrigues Lda" and j.concelho == "Pombal" and j.distrito == "Leiria"
+    assert j.url == "https://emprego.sapo.pt/offers/engenheiro-civil?id=abc"
+    assert "Tempo Inteiro" in j.contratos
+
+
+ITJOBS_HTML = """<div class="block borderless"><div class="heading"><div class="date-box">
+ <div class="d-d">29</div><div class="d-m">nov</div></div></div><ul class="list-unstyled listing">
+ <li class="first"><div class="list-title"><a class="title" href="/oferta/519701/eng-cloud" title="Engenheiro Cloud">Engenheiro Cloud</a></div>
+ <div class="list-name"><a href="/empresa/y">YellowIpe</a></div>
+ <div class="list-details"><i class="fa fa-map-marker"></i> Porto <i class="far"></i> Híbrido</div></li></ul></div>"""
+
+
+def test_itjobs_parser():
+    j = SCRAPERS["itjobs"].parse(ITJOBS_HTML)[0].finalize()
+    assert j.empresa == "YellowIpe" and j.distrito == "Porto" and j.regime == "Híbrido"
+    assert j.data_publicacao.month == 11 and j.data_publicacao.day == 29
+
+
+EXPRESSO_HTML = """<div class="posRelative resultadosBox"><div onclick="">
+ <h3><a href="/emprego/diretor-de-obra/braga--portugal/2490643" title="DIRETOR DE OBRA">Diretor de Obra</a></h3>
+ <h4>Grupo Exemplo</h4><span>16.12.2026 <span>|</span></span><span>|</span>Braga, Portugal<span>|</span>
+ <span>Referência:</span> 2490643<div>Descrição da vaga</div></div></div>"""
+
+
+def test_expresso_parser():
+    j = SCRAPERS["expresso_emprego"].parse(EXPRESSO_HTML)[0].finalize()
+    assert j.titulo == "Diretor de Obra" and j.empresa == "Grupo Exemplo"
+    assert j.distrito == "Braga" and j.data_publicacao == datetime(2026, 12, 16)
+
+
+BEP_HTML = """<table class="tableGV"><tbody><tr><td><a id="x_GvOfertaGestao_ctl02_btnDetalhes" href="#">OE202612/0499</a></td>
+ <td>Procedimento Concursal Comum</td><td>CTFP por tempo indeterminado</td><td>Técnico Superior</td>
+ <td>Técnico Superior</td><td>Porto</td><td><a href="#">Universidade do Porto</a></td><td>Licenciatura</td>
+ <td>2026-12-28</td></tr></tbody></table>"""
+
+
+def test_bep_parser():
+    j = SCRAPERS["bep"].parse(BEP_HTML)[0].finalize()
+    assert j.empresa == "Universidade do Porto" and j.distrito == "Porto" and j.setor == "Setor Público"
+    assert j.url.endswith("#OE202612/0499")
+
+
+ALERTA_HTML = """<ul><li class="job-listing"><div class="job-content"><a class="job-title" href="/ofertas/eng-civil-1347615?q=x">
+ <h4>Engenheiro Civil LSF</h4></a><div class="job-meta"><span class="job-company"><a>Aristophin Lda</a></span> ·
+ <span class="job-region">Leiria</span> · Expira em 6 dias</div><div class="job-short">CYPE</div></div></li></ul>"""
+
+CARGA_XML = """<rss><channel><job-list-item><title>Designer &#038; Motion</title>
+ <link>https://cargadetrabalhos.pt/ofertas/designer-motion/</link><pubDate> 16 Dec 2026 15:08:00 +0000</pubDate>
+ <company><![CDATA[Meios &amp; Publicidade]]></company><job_type><![CDATA[Freelancer]></job_type>
+ <job_address><![CDATA[Porto]></job_address><description><![CDATA[Recibos verdes]]></description></job-list-item></channel></rss>"""
+
+
+def test_alerta_and_carga():
+    a = SCRAPERS["alerta_emprego"].parse(ALERTA_HTML)[0].finalize()
+    assert a.url == "https://www.alertaemprego.pt/ofertas/eng-civil-1347615" and a.empresa == "Aristophin Lda"
+    assert a.distrito == "Leiria"
+    c = SCRAPERS["carga_trabalhos"].parse(CARGA_XML)[0].finalize()
+    assert c.titulo == "Designer & Motion" and c.empresa == "Meios & Publicidade" and c.distrito == "Porto"
+    assert c.data_publicacao == datetime(2026, 12, 16, 15, 8) and "Prestação de Serviços" in c.contratos
+
+
+def test_block_detection():
+    from scrapers.base import BaseScraper
+    assert BaseScraper._looks_blocked(200, '<script>window["bobcmn"]="1"</script>' + "x" * 50000)
+    assert BaseScraper._looks_blocked(403, "")
+    assert not BaseScraper._looks_blocked(200, "<div class='captcha-search-form'></div>" + "x" * 50000)
 
 
 LI_HTML = """<li><div class="base-card base-search-card job-search-card">
@@ -109,6 +197,9 @@ def test_filters_and_dedup():
     rows = deduplicate(kept)
     dup = [r for r in rows if r["duplicado"]][0]
     assert dup["n_portais"] == 2 and dup["salario_min"] == 1500
+    # repetição no mesmo portal: funde, mas não é "multi-portal"
+    same = deduplicate([_job(), _job(url="https://a/2")])
+    assert len(same) == 1 and not same[0]["duplicado"]
     q2 = SearchQuery(salario_min=2000, incluir_sem_salario=False)
     assert apply_filters(jobs, q2) == []
     rows, statuses = process(jobs, [], SearchQuery(keyword="engenheiro civil", modo_keyword="Frase exata"))

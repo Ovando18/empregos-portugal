@@ -1,8 +1,9 @@
 """IEFP Online (iefponline.iefp.pt) — ofertas do Instituto do Emprego e Formação Profissional.
 
-O portal é dinâmico e muda com frequência; tentamos várias páginas públicas de
-ofertas e usamos o parser heurístico. Estágios ATIVAR.PT são marcados como
-"Estágio Profissional".
+Protegido por um desafio JavaScript F5 BIG-IP ASM ("TSPD"): pedidos HTTP simples
+recebem a página de desafio (detetada e reportada como "bloqueado"). Com
+``ENABLE_PLAYWRIGHT=1`` o Chromium headless resolve o desafio. Sem isso, a
+interface oferece o link direto. Estágios ATIVAR.PT → "Estágio Profissional".
 """
 from __future__ import annotations
 
@@ -21,7 +22,8 @@ class IEFPScraper(BaseScraper):
         "https://iefponline.iefp.pt/IEFP/index.jsp",
     )
     JOB_HREF = r"(detalheOferta|ofertaDetalhe|oferta[_/]?\w*\.do\?|/ofertas?/\d+|idOferta=|ofertaId=)"
-    nota = "Portal dinâmico; se falhar, use o link direto."
+    nota = "Protegido por desafio anti-bot JS (F5) — requer Playwright ou link direto."
+    cloud_friendly = False
 
     def search_url(self, q: SearchQuery) -> str:
         return "https://iefponline.iefp.pt/IEFP/pesquisas/search.do"

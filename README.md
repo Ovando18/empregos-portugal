@@ -3,19 +3,21 @@
 **Monitoramento Unificado de Oportunidades Profissionais em Portugal** — agregador e painel analítico
 (Streamlit) que pesquisa, normaliza, deduplica e apresenta vagas de emprego de 11 portais portugueses.
 
-| Portal | Método de coleta | Notas |
+Estado verificado ao vivo em dezembro de 2026 (pesquisa "engenheiro"):
+
+| Portal | Método de coleta | Estado verificado |
 |---|---|---|
-| Net-Empregos | HTML (aiohttp + BeautifulSoup) | 2 páginas de resultados |
-| SAPO Emprego | HTML | parser heurístico |
-| Indeed Portugal | cloudscraper → JSON embutido (`mosaic`) / HTML | bloqueia frequentemente IPs cloud |
-| LinkedIn Jobs | endpoint público *guest* (sem login) | limite de pedidos (HTTP 429) |
-| Expresso Emprego | HTML | parser heurístico |
-| BEP — Bolsa de Emprego Público | listagens públicas (ASP.NET) | pesquisa oficial é por formulário |
-| IEFP Online | HTML (várias páginas candidatas) | portal dinâmico |
-| ITJobs | API oficial (`api.itjobs.pt`, com chave) ou HTML | chave gratuita opcional |
-| Alerta Emprego | RSS WordPress (`?s=…&feed=rss2`) → HTML | |
-| Landing.jobs | API pública JSON (`/api/v1/jobs`) | salários anuais ÷ 14 |
-| Carga de Trabalhos | RSS WordPress → HTML | |
+| Net-Empregos | HTML (`div.job-item`) + cookie `nechk=1` | 🟢 ~54 vagas/pesquisa (3 páginas) |
+| SAPO Emprego | JSON embutido no componente Vue (`:offers='[…]'`) | 🟢 empresa, distrito, concelho, horário, remoto |
+| Indeed Portugal | cloudscraper → JSON `mosaic` / HTML | 🔴 Cloudflare devolve 403 → link direto |
+| LinkedIn Jobs | endpoint público *guest*, 10 vagas por pedido | 🟢 até 60 vagas; 🔴 HTTP 429 se houver muitos pedidos seguidos |
+| Expresso Emprego | HTML `/emprego/pesquisa/<termo>` (`div.resultadosBox`) | 🟢 |
+| BEP | postback ASP.NET reproduzido (pesquisa → 50/página → paginação) | 🟢 todas as ofertas abertas (sem data de publicação; link abre a pesquisa oficial com o código da oferta) |
+| IEFP Online | HTML | 🔴 desafio anti-bot F5 (JavaScript) → requer Playwright ou link direto |
+| ITJobs | API oficial (`api.itjobs.pt`, com chave) ou HTML (`div.block`) | 🟢 |
+| Alerta Emprego | HTML `/ver-ofertas-empregos?q=` (`li.job-listing`) | 🟢 (o portal não mostra data de publicação) |
+| Landing.jobs | API pública JSON `/api/v1/jobs` | 🟢 (tecnologia; inclui ofertas antigas, filtradas pela data) |
+| Carga de Trabalhos | feed XML do WP Job Manager em `cargadetrabalhos.pt` | 🟢 (comunicação/design/marketing) |
 
 Extras no **Radar de Busca Direta**: Google Jobs, Glassdoor PT e EURES.
 
@@ -96,7 +98,9 @@ e defina a variável `ENABLE_PLAYWRIGHT=1` nos *Secrets*. Aumenta bastante o tem
 - **LinkedIn e Indeed** bloqueiam com frequência IPs de datacenter (como o Streamlit Cloud). O painel mostra o
   estado 🔴 e o **Radar de Busca Direta** / botão **"Gerar Links de Busca Direta nos Portais"** abre a pesquisa
   com os mesmos filtros no browser do utilizador.
-- **BEP e IEFP** usam formulários server-side; são lidas as listagens públicas acessíveis por GET.
+- **IEFP** está protegido por um desafio JavaScript F5; sem Playwright, só funciona o link direto.
+- **Salário**: a maioria dos anúncios portugueses não publica salário nas listagens, por isso
+  "Com salário divulgado" é frequentemente baixo; o padrão "Incluir vagas sem salário" está ativo.
 - Salários anuais são convertidos para mensal ÷ 14 (regime português); por hora × 168; por dia × 21.
 - "Presencial" inclui vagas sem regime indicado (a maioria dos anúncios presenciais não o diz).
 - Respeite os Termos de Utilização de cada portal; use a ferramenta para pesquisa pessoal, com moderação

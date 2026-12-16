@@ -8,7 +8,14 @@ from __future__ import annotations
 
 import os
 
+from datetime import datetime
+
+from bs4 import BeautifulSoup
+
 from .base import BaseScraper, JobPosting, SearchQuery, clean_text, extract_cards, parse_date
+
+_MESES = {"jan": 1, "fev": 2, "mar": 3, "abr": 4, "mai": 5, "jun": 6, "jul": 7, "ago": 8,
+          "set": 9, "out": 10, "nov": 11, "dez": 12}
 
 
 class ITJobsScraper(BaseScraper):
@@ -39,9 +46,50 @@ class ITJobsScraper(BaseScraper):
         if key:
             data = await self.fetch_json(session, self.API, {"api_key": key, "q": q.keyword, "limit": 60})
             return [self._from_api(r) for r in data.get("results", [])]
-        html = await self.fetch(session, self.SEARCH, {"q": q.keyword})
-        return extract_cards(html, self.homepage, self.JOB_HREF, self.name,
-                             title_selector="a.title, h2, h3, .title")
+        jobs: list[JobPosting] = []
+        for page in (1, 2, 3):
+            params = {"q": q.keyword} | ({"page": page} if page > 1 else {})
+            found = self.parse(await self.fetch(session, self.SEARCH, params))
+            jobs.extend(found)
+            if len(found) < 15 or len(jobs) >= q.max_por_portal:
+                break
+        return list({j.url: j for j in jobs}.values())
+
+    def parse(self, html: str) -> list[JobPosting]:
+        """Estrutura (12/2026): ``div.block`` por dia (``.d-d``/``.d-m``) com ``li``:
+        ``a.title``, ``.list-name`` (empresa), ``.list-details`` (local · regime)."""
+        soup = BeautifulSoup(html, "lxml")
+        now = datetime.now()
+        jobs = []
+        for block in soup.select("div.block"):
+            dd, dm = block.select_one(".d-d"), block.select_one(".d-m")
+            data = None
+            if dd and dm and dm.get_text(strip=True)[:3].lower() in _MESES:
+                try:
+                    data = datetime(now.year, _MESES[dm.get_text(strip=True)[:3].lower()], int(dd.get_text(strip=True)))
+                    if data > now:
+                        data = data.replace(year=now.year - 1)
+                except ValueError:
+                    data = None
+            for li in block.select("ul.listing > li"):
+                a = li.select_one("a.title[href]")
+                if not a:
+                    continue
+                det = clean_text((li.select_one(".list-details") or li).get_text(" "))
+                regime = next((r for r in ("Híbrido", "Remoto", "Presencial") if r.lower() in det.lower()), "")
+                local = clean_text(det.replace(regime, "")) if regime else det
+                jobs.append(JobPosting(
+                    titulo=a.get("title") or a.get_text(" "),
+                    url="https://www.itjobs.pt" + a["href"] if a["href"].startswith("/") else a["href"],
+                    portal=self.name,
+                    empresa=clean_text((li.select_one(".list-name") or a).get_text(" ")) if li.select_one(".list-name") else "",
+                    localizacao=local, data_publicacao=data,
+                    regime={"Remoto": "Teletrabalho"}.get(regime, regime or "Não indicado"),
+                    descricao=det, setor="Tecnologia & IT",
+                ))
+        if not jobs:
+            jobs = extract_cards(html, self.homepage, self.JOB_HREF, self.name, title_selector="a.title")
+        return jobs
 
     def _from_api(self, r: dict) -> JobPosting:
         locs = ", ".join(l.get("name", "") for l in r.get("locations") or [])
