@@ -1,0 +1,16 @@
+# Núcleo — tudo puro-Python / wheels, compatível com Streamlit Community Cloud
+streamlit>=1.40
+pandas>=2.2
+plotly>=5.24
+requests>=2.32
+beautifulsoup4>=4.12
+lxml>=5.2
+cloudscraper>=1.2.71
+aiohttp>=3.10
+feedparser>=6.0
+openpyxl>=3.1
+certifi
+
+# Opcional (portais dinâmicos com JS). Descomente E defina ENABLE_PLAYWRIGHT=1.
+# No Streamlit Cloud aumenta muito o tempo de arranque; ver README.
+# playwright>=1.48

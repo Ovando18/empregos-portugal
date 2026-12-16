@@ -1,0 +1,139 @@
+/* EmpregoRadar Portugal — estilo executivo (paleta institucional portuguesa) */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+:root {
+  --pt-verde: #0A5C36;
+  --pt-verde-escuro: #006600;
+  --pt-verde-claro: #E8F2EC;
+  --pt-bordo: #9E1B22;
+  --pt-vermelho: #B81D24;
+  --pt-dourado: #C59B27;
+  --bg: #F7F8FA;
+  --card: #FFFFFF;
+  --borda: #E2E8F0;
+  --texto: #1E293B;
+  --texto-2: #475569;
+  --texto-3: #64748B;
+  --sombra: 0 2px 6px rgba(0, 0, 0, 0.04);
+  --raio: 10px;
+}
+
+html, body, [class*="css"], .stApp, .stMarkdown, button, input, textarea, select {
+  font-family: 'Inter', -apple-system, 'Segoe UI', Roboto, sans-serif !important;
+}
+.stApp { background: var(--bg); }
+.block-container { padding-top: 1.2rem; max-width: 1400px; }
+#MainMenu, footer { visibility: hidden; }
+
+/* ---------------- Cabeçalho institucional ---------------- */
+.er-header {
+  background: linear-gradient(100deg, var(--pt-verde-escuro) 0%, var(--pt-verde) 70%);
+  color: #fff;
+  border-radius: var(--raio);
+  padding: 22px 28px 18px;
+  margin-bottom: 18px;
+  border-bottom: 3px solid var(--pt-dourado);
+  box-shadow: var(--sombra);
+  position: relative;
+  overflow: hidden;
+}
+.er-header::after {           /* faixa bordô discreta à direita */
+  content: ""; position: absolute; top: 0; right: 0; width: 6px; height: 100%;
+  background: var(--pt-bordo);
+}
+.er-header h1 {
+  color: #fff !important; font-size: 1.9rem; font-weight: 700; margin: 0; padding: 0;
+  letter-spacing: -0.02em;
+}
+.er-header .er-sub { color: #DDEBE2; font-size: 0.98rem; margin-top: 2px; }
+.er-header .er-status { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px; }
+.er-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.22);
+  color: #fff; border-radius: 999px; padding: 2px 10px; font-size: 0.74rem; font-weight: 500;
+}
+.er-chip .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.dot-ok { background: #4ADE80; } .dot-vazio { background: #FACC15; }
+.dot-erro, .dot-bloqueado { background: #F87171; } .dot-desativado { background: #CBD5E1; }
+
+/* ---------------- KPIs ---------------- */
+.er-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; margin: 4px 0 18px; }
+@media (max-width: 1100px) { .er-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.er-kpi {
+  background: var(--card); border: 1px solid var(--borda); border-radius: var(--raio);
+  box-shadow: var(--sombra); padding: 14px 18px; border-top: 3px solid var(--pt-verde);
+}
+.er-kpi.acento { border-top-color: var(--pt-bordo); }
+.er-kpi .lbl { color: var(--texto-3); font-size: 0.74rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.er-kpi .val { color: var(--texto); font-size: 1.65rem; font-weight: 700; margin-top: 4px; line-height: 1.15; }
+.er-kpi .det { color: var(--texto-3); font-size: 0.76rem; margin-top: 2px; }
+
+/* ---------------- Cards de vagas ---------------- */
+.er-job {
+  background: var(--card); border: 1px solid var(--borda); border-left: 4px solid var(--pt-verde);
+  border-radius: var(--raio); box-shadow: var(--sombra); padding: 14px 18px; margin-bottom: 10px;
+  display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center;
+  transition: box-shadow .15s ease, transform .15s ease;
+}
+.er-job:hover { box-shadow: 0 6px 16px rgba(10, 92, 54, 0.08); }
+.er-job.dup { border-left-color: var(--pt-dourado); }
+.er-job .t { font-size: 1.02rem; font-weight: 600; color: var(--texto); margin: 0 0 2px; }
+.er-job .e { color: var(--texto-2); font-size: 0.88rem; font-weight: 500; }
+.er-job .meta { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 7px; color: var(--texto-3); font-size: 0.8rem; }
+.er-job .meta span { white-space: nowrap; }
+.er-job .sal { color: var(--pt-verde); font-weight: 600; }
+.er-job .sal.na { color: var(--texto-3); font-weight: 500; font-style: italic; }
+.er-job .tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.er-tag {
+  display: inline-block; border-radius: 4px; padding: 1px 8px; font-size: 0.7rem; font-weight: 600;
+  color: #fff; letter-spacing: .01em;
+}
+.er-tag.soft { background: #F1F5F9; color: var(--texto-2); border: 1px solid var(--borda); font-weight: 500; }
+.er-tag.novo { background: var(--pt-vermelho); }
+.er-tag.dupl { background: #FBF5E6; color: #7A5D12; border: 1px solid #EBD9A8; }
+.er-cta {
+  display: inline-block; background: var(--pt-verde); color: #fff !important; text-decoration: none !important;
+  padding: 8px 14px; border-radius: 7px; font-size: 0.82rem; font-weight: 600; white-space: nowrap;
+}
+.er-cta:hover { background: var(--pt-verde-escuro); }
+.er-cta.sec { background: #fff; color: var(--pt-verde) !important; border: 1px solid var(--pt-verde); }
+
+/* ---------------- Radar de links ---------------- */
+.er-radar { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+.er-radar a.card {
+  display: block; text-decoration: none !important; background: var(--card); border: 1px solid var(--borda);
+  border-radius: var(--raio); padding: 14px 16px; box-shadow: var(--sombra); color: var(--texto) !important;
+  border-top: 3px solid var(--c, var(--pt-verde));
+}
+.er-radar a.card:hover { box-shadow: 0 6px 16px rgba(0,0,0,.07); }
+.er-radar .n { font-weight: 600; font-size: 0.95rem; }
+.er-radar .u { color: var(--texto-3); font-size: 0.72rem; word-break: break-all; margin-top: 4px; }
+.er-radar .s { font-size: 0.72rem; margin-top: 6px; color: var(--texto-2); }
+
+/* ---------------- Separadores, tabs, sidebar ---------------- */
+.er-sep { height: 1px; background: var(--pt-dourado); opacity: .55; margin: 10px 0 14px; border: 0; }
+.stTabs [data-baseweb="tab-list"] { gap: 4px; border-bottom: 1px solid var(--borda); }
+.stTabs [data-baseweb="tab"] { font-weight: 600; color: var(--texto-2); padding: 8px 14px; }
+.stTabs [aria-selected="true"] { color: var(--pt-verde) !important; }
+.stTabs [data-baseweb="tab-highlight"] { background-color: var(--pt-verde) !important; }
+
+section[data-testid="stSidebar"] { background: #FFFFFF; border-right: 1px solid var(--borda); }
+section[data-testid="stSidebar"] h3 {
+  color: var(--pt-verde); font-size: 0.82rem; text-transform: uppercase; letter-spacing: .06em;
+  border-bottom: 1px solid var(--pt-dourado); padding-bottom: 4px; margin-top: 10px;
+}
+.stButton > button[kind="primary"], .stDownloadButton > button {
+  background: var(--pt-verde); border-color: var(--pt-verde); color: #fff; font-weight: 600;
+}
+.stButton > button[kind="primary"]:hover, .stDownloadButton > button:hover {
+  background: var(--pt-verde-escuro); border-color: var(--pt-verde-escuro); color: #fff;
+}
+.er-demo {
+  background: #FDF2F2; border: 1px solid #F5C2C4; color: var(--pt-bordo); border-radius: 8px;
+  padding: 8px 14px; font-size: 0.85rem; margin-bottom: 12px;
+}
+.er-empty {
+  background: var(--card); border: 1px dashed var(--borda); border-radius: var(--raio);
+  padding: 34px; text-align: center; color: var(--texto-2);
+}
+.er-footer { color: var(--texto-3); font-size: 0.75rem; text-align: center; margin-top: 30px; }
